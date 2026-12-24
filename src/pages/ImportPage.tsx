@@ -8,6 +8,7 @@ import { Go, useNavArg } from '../components/nav';
 import { allocateAll, AmountCheck, findAmountMismatches, normUnit } from '../lib/allocation';
 import { applyPaymentKinds, billItemName, needsPaymentKind, PAYMENT_KIND_LABEL, PaymentKind, paymentKindOf } from '../lib/bills';
 import { renovationSettings } from '../lib/renovation';
+import { isDuesTemplate } from '../lib/dues';
 import { unitBaseline } from '../lib/fees';
 import { MergeResult, mergeRows, RowStatus } from '../lib/ledger';
 import { extractRows, gridToTable, guessMapping, missingRequired, detectHeaderRow, sheetMeta } from '../lib/parser';
@@ -39,8 +40,11 @@ export default function ImportPage({ go }: { go: Go }) {
   const sheet = sheets[sheetIdx];
   const table = useMemo(() => (sheet ? gridToTable(sheet.sheetName, sheet.grid, headerRow) : null), [sheet, headerRow]);
 
+  // 放錯檔案：每月應繳報表在這裡會被當成一筆筆繳費，不預覽也不能匯入
+  const wrongFile = useMemo(() => !!sheet && isDuesTemplate(sheet.grid), [sheet]);
+
   const preview = useMemo(() => {
-    if (!table || missingRequired(mapping).length) return null;
+    if (!table || wrongFile || missingRequired(mapping).length) return null;
     const meta = sheetMeta(sheet.grid, headerRow);
     const { rows, issues } = extractRows(table, mapping, data.settings.excludeStatusKeywords, { depositDate: meta.depositDate });
     const net = rows.reduce((s, r) => s + (r.depositAmount ?? r.amount - r.fee), 0);
@@ -246,6 +250,12 @@ export default function ImportPage({ go }: { go: Go }) {
             </p>
             <FileDrop title="選擇智生活管理費入帳報表" hint="點這裡選擇檔案，或把檔案拖曳到這裡（.xlsx、.xls、.csv）" accept=".xlsx,.xls,.csv,.txt" onFile={onFile} />
             {error && <p className="err">{error}</p>}
+            {wrongFile && (
+              <div className="banner warn" role="alert">
+                「{fileName}」是每月應繳報表（智生活帳單），不是入帳報表。在這裡匯入會把帳單當成住戶已繳費，所以已停止匯入。請切換到「每月應繳報表」分頁，再選一次這個檔案。
+                <button className="primary" onClick={() => { setSheets([]); setTab('dues'); }}>切換到每月應繳報表</button>
+              </div>
+            )}
             {done && (
               <p className="ok">
                 {done} <button className="link" onClick={() => go('month')}>查看月結／在途存款</button>
@@ -253,7 +263,7 @@ export default function ImportPage({ go }: { go: Go }) {
             )}
           </Section>
 
-          {table && (
+          {table && (!wrongFile || sheets.length > 1) && (
             <Section title="2. 確認欄位對應">
               <div className="form-row">
                 <label>

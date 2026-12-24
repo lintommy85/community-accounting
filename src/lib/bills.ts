@@ -1,4 +1,4 @@
-import { allocateAll, dueFor } from './allocation';
+import { allocateAll, dueFor, isOpeningPayment } from './allocation';
 import { addMonths, monthEnd } from './dates';
 import { BILL_DEPOSIT, BILL_FINE, billItemName, DueRow, normUnit, PREPAID_BEFORE_ITEM, PRIOR_ITEM, splitAmount } from './dues';
 import { activeUnits, cycleMonths, feeItemNames, isCycleStart, mainItemName, mainItemNames, setUnitItemBaseline, unitBaselines } from './fees';
@@ -101,7 +101,7 @@ export function earlierStartMonth(startSet: string, billMonths: string[], dues: 
   return earliest && earliest < startSet ? earliest : '';
 }
 
-export type BillFlag = 'noBase' | 'unset' | 'offCycle' | 'span' | 'below' | 'lessArrears' | 'prior';
+export type BillFlag = 'noBase' | 'unset' | 'offCycle' | 'span' | 'below' | 'lessArrears' | 'prior' | 'settled';
 
 export interface BillSplit {
   unitNo: string;
@@ -120,6 +120,10 @@ export interface BillSplit {
   arrears: number;
   /** 帳單內含、系統卻沒有的欠款，新增為上個月的「前期欠款」。 */
   prior: number;
+  /** 帳單列為逾期、但前一個月已經繳清的金額（出帳時還沒算到那筆繳款），不記為前期欠款。 */
+  settled: number;
+  /** 上述繳款最後一筆的繳費日。 */
+  settledDate: string;
   /** 預繳沖銷由系統預收款銷帳的金額。 */
   prepaid: number;
   /** 預繳沖銷但系統沒有預收款、照帳單減少應繳的金額。 */
@@ -178,18 +182,44 @@ export interface BillPlan {
   cycleUpdates: Map<string, { cycle: number; start: number }>;
 }
 
-/** 帳單月份之前的系統欠款（只看帳單月份前已繳的款項，不含由這個月以後帳單拆出的應繳）。 */
-export function arrearsBefore(data: AppData, month: string): Map<string, number> {
+interface BeforeBill {
+  /** 還沒繳清的欠款。 */
+  owing: number;
+  /** 前一個月的繳款銷掉系統既有應繳的金額（最近的在前）：帳單可能在這些繳款之前就產生，仍列為逾期。 */
+  recent: { date: string; amount: number }[];
+}
+
+/**
+ * 帳單多列的逾期中，前一個月其實已經繳清的金額。帳單漏算的一定是出帳後的繳款，
+ * 所以從最近的一筆往回算，整筆都包含在逾期裡才算；逾期比那筆繳款少，就是別的欠款。
+ */
+function settledArrears(recent: BeforeBill['recent'], limit: number): number {
+  let total = 0;
+  for (const r of recent) {
+    if (total + r.amount > limit) break;
+    total += r.amount;
+  }
+  return total;
+}
+
+/** 帳單月份之前的系統欠款與前一個月的繳款（只看帳單月份前已繳的款項，不含由這個月以後帳單拆出的應繳）。 */
+function beforeBill(data: AppData, month: string): Map<string, BeforeBill> {
   const result = allocateAll({
     ...data,
     dues: data.dues.filter((d) => d.month < month && !(d.fromBill && d.fromBill >= month)),
     payments: data.payments.filter((p) => p.paidDate < `${month}-01`),
   });
-  const out = new Map<string, number>();
+  const since = `${addMonths(month, -1)}-01`;
+  const out = new Map<string, BeforeBill>();
   for (const acc of result.accounts) {
     let owing = 0;
     for (const m of acc.dueByMonth.keys()) if (m < month) owing += Math.max(0, dueFor(acc, m) - (acc.paidByMonth.get(m) ?? 0));
-    out.set(acc.key, owing);
+    const recent = acc.feePayments
+      .filter((p) => p.paidDate >= since && !isOpeningPayment(p.id))
+      .map((p) => ({ date: p.paidDate, amount: acc.allocations.filter((a) => a.paymentId === p.id && a.month < month).reduce((t, a) => t + a.amount, 0) }))
+      .filter((r) => r.amount > 0)
+      .sort((a, b) => b.date.localeCompare(a.date));
+    out.set(acc.key, { owing, recent });
   }
   return out;
 }
@@ -246,10 +276,10 @@ export function planBillImport(
     const used = Array.from(acc.offsetUsed).filter(([m]) => m !== month).reduce((t, [, v]) => t + v, 0);
     return Math.max(0, free - used);
   };
-  const arrearsCache = new Map<string, Map<string, number>>();
+  const arrearsCache = new Map<string, Map<string, BeforeBill>>();
   const arrearsOf = (month: string, key: string) => {
-    if (!arrearsCache.has(month)) arrearsCache.set(month, arrearsBefore(data, month));
-    return arrearsCache.get(month)!.get(key) ?? 0;
+    if (!arrearsCache.has(month)) arrearsCache.set(month, beforeBill(data, month));
+    return arrearsCache.get(month)!.get(key) ?? { owing: 0, recent: [] };
   };
 
   const plan = empty();
@@ -259,7 +289,7 @@ export function planBillImport(
     const unit = units.get(key);
     const frozen = opts.rebase ? null : frozenBase(data.dues, key, month);
     let cycle = frozen?.cycle ?? unit?.cycle ?? 1;
-    const split: BillSplit = { unitNo, owner, month, cycle, bill: list.filter((r) => !isChargeTarget(target.get(billItemName(r.item)))).reduce((t, r) => t + r.amount, 0), base: 0, frozen: !!frozen, carried: 0, arrears: 0, prior: 0, prepaid: 0, prepaidBefore: 0, prepaidBalance: 0, autoPrepaid: 0, autoBalance: 0, flags: [] };
+    const split: BillSplit = { unitNo, owner, month, cycle, bill: list.filter((r) => !isChargeTarget(target.get(billItemName(r.item)))).reduce((t, r) => t + r.amount, 0), base: 0, frozen: !!frozen, carried: 0, arrears: 0, prior: 0, settled: 0, settledDate: '', prepaid: 0, prepaidBefore: 0, prepaidBalance: 0, autoPrepaid: 0, autoBalance: 0, flags: [] };
     plan.splits.push(split);
     if (!unit) {
       split.flags.push('noBase');
@@ -345,12 +375,22 @@ export function planBillImport(
     split.base = Array.from(effective.values()).reduce((t, v) => t + v, 0);
     // 帳單內含的逾期不會超過帳單合計（例如年繳沖銷後帳單為 0，就沒有逾期）
     split.carried = Math.max(0, Math.min(arrearsLines + Math.max(0, feeBill - split.base), split.bill));
-    split.arrears = arrearsOf(month, key);
+    const before = arrearsOf(month, key);
+    split.arrears = before.owing;
     if (feeBill < split.base) split.flags.push('below');
     if (split.carried > split.arrears) {
-      split.prior = split.carried - split.arrears;
-      split.flags.push('prior');
-      plan.rows.push({ unitNo, owner, month: addMonths(month, -1), item: PRIOR_ITEM, amount: split.prior, fromBill: month });
+      // 帳單的逾期項目比系統欠款多：前一個月才繳清的是出帳時還沒算到，不是系統漏記的欠款
+      const extra = split.carried - split.arrears;
+      split.settled = settledArrears(before.recent, Math.min(extra, arrearsLines));
+      if (split.settled > 0) {
+        split.settledDate = before.recent[0].date;
+        split.flags.push('settled');
+      }
+      split.prior = extra - split.settled;
+      if (split.prior > 0) {
+        split.flags.push('prior');
+        plan.rows.push({ unitNo, owner, month: addMonths(month, -1), item: PRIOR_ITEM, amount: split.prior, fromBill: month });
+      }
     } else if (split.carried < split.arrears) {
       split.flags.push('lessArrears');
     }

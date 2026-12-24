@@ -39,6 +39,7 @@ function splitNote(sp: BillSplit): string {
   const notes: string[] = [];
   if (sp.cycle > 1) notes.push(`${CYCLES.find((c) => c.months === sp.cycle)?.label ?? `${sp.cycle} 個月`}：基準分到 ${sp.cycle} 個月`);
   if (sp.flags.includes('below')) notes.push('帳單繳費項目合計低於基準，本期應繳仍以基準計，請確認');
+  if (sp.settled) notes.push(`帳單列逾期 ${fmt(sp.settled)}，系統已收款（最後繳費日 ${sp.settledDate}），不記為欠款`);
   if (sp.flags.includes('prior')) notes.push(`帳單內含逾期 ${fmt(sp.carried)}，系統欠款 ${fmt(sp.arrears)}，多出 ${fmt(sp.prior)} 記為前期欠款`);
   if (sp.flags.includes('lessArrears')) notes.push(`系統欠款 ${fmt(sp.arrears)} 比帳單內含逾期 ${fmt(sp.carried)} 多，可能有繳費還沒匯入`);
   if (!notes.length && sp.carried) notes.push(`帳單內含逾期 ${fmt(sp.carried)}，與系統欠款相符`);
@@ -262,7 +263,7 @@ export default function BillImport({ go }: { go?: Go }) {
       <p className="hint">
         匯入前會檢查：① 每個帳單項目都要對應到「基準與費率」的繳費項目（或標記為逾期、照帳單），對應不起來就不能匯入；
         ② 逐戶逐項和基準比對，金額不同的要選擇「更新基準」或「不更新」，全部選完才能匯入。
-        逾期項目（例如「10月未繳管理費」）不會再列為應繳，先對應系統既有的欠款，系統沒有的記為上個月的「前期欠款」。
+        逾期項目（例如「10月未繳管理費」）不會再列為應繳，先對應系統既有的欠款；前一個月已經繳清、只是帳單還沒更新的不再記欠款；系統沒有的記為上個月的「前期欠款」。
         帳單上的沖銷項目（例如「年繳沖銷」「預繳沖銷」，各社區名稱可能不同，第一次匯入時對應到「沖銷」）不減少應繳，而是從這戶的預收款扣除（住戶年繳、預繳、溢繳的款項，含「期初預收款」）；預收款不夠時，不足的部分才照帳單減少應繳。
       </p>
       {firstTime && !table && <FirstSetupGuide go={go} here="import" />}
@@ -460,6 +461,7 @@ export default function BillImport({ go }: { go?: Go }) {
                 {newStart && <li className="warn">帳務起始月目前是 {startSet}，有更早的帳單（{newStart}），匯入後起始月會改為 {newStart}（否則這些月份不會銷帳）</li>}
                 {changes.length > 0 && <li><strong>應繳新增 {count('new')} 筆、變動 {count('changed')} 筆{count('removed') ? `、刪除 ${count('removed')} 筆` : ''}</strong>、未變動 {count('same')} 筆（略過）</li>}
                 {groups.some((g) => g.sp.carried) && <li>帳單內含逾期：{groups.filter((g) => g.sp.carried).length} 戶，共 <Money value={groups.reduce((t, g) => t + g.sp.carried, 0)} /> 元（不重複列為應繳）{flagged('prior').length ? `，其中 ${flagged('prior').length} 戶有系統沒有的欠款，記為前期欠款` : ''}</li>}
+                {flagged('settled').length > 0 && <li>{flagged('settled').length} 戶帳單仍列逾期，但系統前一個月已收款，不記為前期欠款：{flagged('settled').slice(0, 6).map((sp) => sp.unitNo).join('、')}{flagged('settled').length > 6 ? '…' : ''}</li>}
                 {flagged('below').length > 0 && <li className="warn">{flagged('below').length} 戶帳單低於基準，本期應繳仍以基準計：{flagged('below').slice(0, 6).map((sp) => sp.unitNo).join('、')}{flagged('below').length > 6 ? '…' : ''}</li>}
                 {flagged('lessArrears').length > 0 && <li className="warn">{flagged('lessArrears').length} 戶系統欠款比帳單內含的逾期多，可能有繳費還沒匯入：{flagged('lessArrears').slice(0, 6).map((sp) => sp.unitNo).join('、')}{flagged('lessArrears').length > 6 ? '…' : ''}</li>}
                 {plan.splits.some((sp) => sp.prepaidBefore) && (

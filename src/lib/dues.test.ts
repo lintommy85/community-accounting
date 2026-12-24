@@ -97,6 +97,15 @@ describe('智生活管理費匯入範本 format', () => {
     expect(merged.find((u) => u.unitNo === '管理室')!.deletedAt).toBeTruthy();
   });
 
+  it('is recognised in any of the first rows, while 入帳報表 is not', async () => {
+    const { isDuesTemplate } = await import('./dues');
+    expect(isDuesTemplate(zsTemplate)).toBe(true);
+    expect(isDuesTemplate([['說明'], [], ...zsTemplate])).toBe(true);
+    expect(isDuesTemplate([['入帳明細'], ['戶別代碼', '所有權人', '期別名稱', '繳費日期', '繳費方式', '繳費金額', '入帳金額', '收據單號'], ['A', '王', '115年12月管理費', '2026/12/01', 'ATM', 2000, 2000, 'x']])).toBe(false);
+    expect(isDuesTemplate([['戶別代碼', '應繳總額', '管理費', '繳費日期', '收據單號']])).toBe(false);
+    expect(isDuesTemplate([])).toBe(false);
+  });
+
   it('uses the fallback month when 繳費開始日期 is blank', async () => {
     const { detectWideLayout, dueRowsFromWide } = await import('./dues');
     const grid = zsTemplate.map((r, i) => (i === 5 ? [...r.slice(0, 10), null, null, null] : r));

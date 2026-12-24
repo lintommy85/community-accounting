@@ -88,9 +88,63 @@ describe('splitting 智生活 bills against the baseline', () => {
   it('records arrears the system does not know as 前期欠款', () => {
     const d = setup();
     d.settings.billItemMap = { 前期未繳: BILL_ARREARS };
+    // 第一次匯入帳單，系統沒有 10 月的資料
+    d.dues = [];
+    d.payments = [];
     const { plan, dues } = importBills(d, [bill('B', 2000), bill('B', 500, '11月汽車位清潔費'), bill('B', 3000, '前期未繳')]);
     expect(plan.splits[0]).toMatchObject({ carried: 3000, arrears: 0, prior: 3000, flags: ['prior'] });
     expect(dues.find((x) => x.item === '前期欠款')).toMatchObject({ month: '2026-10', amount: 3000, fromBill: '2026-11' });
+  });
+
+  describe('bill still lists arrears that were paid last month', () => {
+    const arrearsBill = (amount: number) => [bill('B', 2000), bill('B', 500, '11月汽車位清潔費'), bill('B', amount, '未繳管理費')];
+    const start = () => {
+      const d = setup();
+      d.settings.billItemMap = { 未繳管理費: BILL_ARREARS };
+      return d;
+    };
+
+    it('does not add 前期欠款, so paying the whole bill leaves a prepayment', () => {
+      const d = start();
+      const { plan, dues } = importBills(d, arrearsBill(2000));
+      expect(plan.splits[0]).toMatchObject({ carried: 2000, arrears: 0, settled: 2000, settledDate: '2026-10-05', prior: 0, flags: ['settled'] });
+      expect(dues.some((x) => x.item === '前期欠款')).toBe(false);
+      d.dues = dues;
+      d.payments.push(pay('p2', 'B', '2026-11-18', 4500, '115/11'));
+      const acc = allocateAll(d).byKey.get('B')!;
+      expect([acc.paidByMonth.get('2026-10'), acc.paidByMonth.get('2026-11'), acc.credit]).toEqual([2000, 2500, 2000]);
+    });
+
+    it('removes a 前期欠款 added by an earlier import when the bill is imported again', () => {
+      const d = start();
+      d.dues = importBills(d, arrearsBill(2000)).dues;
+      d.dues.push({ ...due('B', '2026-10', 2000, '前期欠款'), kind: undefined, fromBill: '2026-11' });
+      const again = importBills(d, arrearsBill(2000));
+      expect(again.changes.filter((c) => c.status !== 'same').map((c) => [c.item, c.status])).toEqual([['前期欠款', 'removed']]);
+    });
+
+    it('only records the part that was not paid', () => {
+      const { plan, dues } = importBills(start(), arrearsBill(3000));
+      expect(plan.splits[0]).toMatchObject({ settled: 2000, prior: 1000, flags: ['settled', 'prior'] });
+      expect(dues.find((x) => x.item === '前期欠款')).toMatchObject({ month: '2026-10', amount: 1000 });
+    });
+
+    it('keeps a smaller unrelated debt even though last month was paid', () => {
+      expect(importBills(start(), arrearsBill(500)).plan.splits[0]).toMatchObject({ settled: 0, prior: 500, flags: ['prior'] });
+    });
+
+    it('still records arrears when the payment is older than last month', () => {
+      const d = start();
+      d.dues = [due('B', '2026-09', 2000)];
+      d.payments = [pay('p1', 'B', '2026-09-05', 2000, '115/09')];
+      expect(importBills(d, arrearsBill(2000)).plan.splits[0]).toMatchObject({ settled: 0, prior: 2000, flags: ['prior'] });
+    });
+
+    it('matches real system arrears as before', () => {
+      const d = start();
+      d.payments = [];
+      expect(importBills(d, arrearsBill(2000)).plan.splits[0]).toMatchObject({ arrears: 2000, settled: 0, prior: 0, flags: [] });
+    });
   });
 
   it('lists every household item that differs from the baseline and waits for a decision', () => {

@@ -170,6 +170,17 @@ export function detectWideLayout(headers: string[]): WideLayout | null {
   };
 }
 
+/**
+ * 工作表是不是每月應繳報表（管理費匯入範本），用來擋下放錯到「入帳報表」的檔案。
+ * 直接掃描前 30 列：入帳報表的欄位名稱對不上範本，猜到的標題列可能是說明文字那列。
+ */
+export function isDuesTemplate(grid: Cell[][]): boolean {
+  return grid.slice(0, 30).some((row) => {
+    const headers = Array.from(row ?? [], (c) => cellText(c ?? null));
+    return !headers.some((h) => /^(繳費日期|收據單號)$/.test(h.replace(/\s+/g, ''))) && !!detectWideLayout(headers);
+  });
+}
+
 const itemName = (header: string) => header.replace(/\(\d+\)$/, '').trim();
 const isFilterRow = (unitNo: string) => /^篩選$/.test(unitNo);
 
