@@ -20,7 +20,7 @@ export default function WriteOffSheet({ data, month, report, printOnly }: { data
     <div className="fin-sheet wo-sheet">
       {printOnly && (
         <div className="fs-title">
-          <div className="fs-org">{name ? `${name}管理委員會` : '管理委員會'}</div>
+          <div className="fs-org">{name || '管理委員會'}</div>
           <div className="fs-sub">{rocYear(Number(month.slice(0, 4)))}年{Number(month.slice(5))}月 管理費繳費明細</div>
         </div>
       )}

@@ -55,7 +55,7 @@ export default function FinanceSheet({ data, month, report, prepaid, receivable 
   return (
     <div className="fin-sheet">
       <div className="fs-title">
-        <div className="fs-org">{name ? `${name}管理委員會` : '管理委員會'}</div>
+        <div className="fs-org">{name || '管理委員會'}</div>
         <div className="fs-sub">{rocYear(Number(month.slice(0, 4)))}年{Number(month.slice(5))}月 財務收支總表</div>
       </div>
 

@@ -16,7 +16,7 @@ export default function PrepaidSheet({ data, month, rows, uses, printOnly }: { d
     <div className="fin-sheet wo-sheet">
       {printOnly && (
         <div className="fs-title">
-          <div className="fs-org">{name ? `${name}管理委員會` : '管理委員會'}</div>
+          <div className="fs-org">{name || '管理委員會'}</div>
           <div className="fs-sub">{rocYear(Number(month.slice(0, 4)))}年{Number(month.slice(5))}月 預收款項銷帳紀錄</div>
         </div>
       )}

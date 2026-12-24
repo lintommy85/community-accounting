@@ -206,7 +206,7 @@ function Notice({ summary, onBack }: { summary: UnitSummary; onBack: () => void 
           </tbody>
         </table>
         {summary.owingMonths.length >= 2 && <p className="hint">依公寓大廈管理條例第 21 條，積欠管理費達二期以上，經定相當期間催告仍不給付者，管理委員會得訴請法院命其給付應繳之金額及遲延利息。</p>}
-        <p className="sign">{withCommunity(data.settings, '管理委員會')} 敬啟　　　年　　月　　日</p>
+        <p className="sign">{data.settings.communityName.trim() || '管理委員會'} 敬啟　　　年　　月　　日</p>
       </div>
     </>
   );

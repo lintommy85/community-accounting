@@ -13,7 +13,7 @@ export default function PettySheet({ data, month, ledger, total }: { data: AppDa
   return (
     <div className="fin-sheet wo-sheet">
       <div className="fs-title">
-        <div className="fs-org">{name ? `${name}管理委員會` : '管理委員會'}</div>
+        <div className="fs-org">{name || '管理委員會'}</div>
         <div className="fs-sub">{rocYear(Number(month.slice(0, 4)))}年{Number(month.slice(5))}月 零用金明細表</div>
       </div>
 
