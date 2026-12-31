@@ -557,6 +557,14 @@ table.statement tr.st-net th, table.statement tr.st-net td, table.statement-bala
 .fin-sheet .fs-section { break-after: avoid; page-break-after: avoid; }
 .fin-sheet .fs-receivable, .fin-sheet .signatures { break-inside: avoid; page-break-inside: avoid; }
 .fin-sheet .sig-table th { background: #f2f2f2; }
+/* 月報會量高度縮成一頁：簽章欄用固定大小，螢幕上量的和印出來的才會一樣 */
+.print-report .fin-sheet { line-height: 1.25; }
+.print-report .fin-sheet th, .print-report .fin-sheet td { padding: 2px 4px; }
+.print-report .fin-sheet .fs-section { margin: 8px 0 3px; }
+.print-report .fin-sheet .signatures { margin-top: 10px; }
+.print-report .sig-table { margin-bottom: 0; }
+.print-report .fin-sheet .sig-table th { padding: 4px; }
+.print-report .sig-table td { height: 58px; }
 label.check.fee-fixed { margin: 0 0 0.4rem; font-size: 0.85rem; }
 /* 頁邊放空白內容，瀏覽器就不會印預設的頁首、頁尾（日期、網頁標題、網址、頁碼） */
 @page { size: A4; margin: 10mm; @top-left { content: ''; } @bottom-left { content: ''; } }

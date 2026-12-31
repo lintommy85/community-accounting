@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { emptyData } from './defaults';
-import { monthReport } from './ledger';
+import { accountBalances, accountRegisters, monthReport } from './ledger';
 import { defaultReplenishDate, PETTY_CATEGORY, pettyLedger, pettyOfMonth, pettyTotal, replenishmentOf, replenishReportMonths, spentDateOf, upsertReplenishment } from './petty';
 import { monthSheet } from './statement';
 
@@ -25,6 +25,37 @@ describe('petty cash', () => {
     d.entries = upsertReplenishment(d.entries, '2026-10', { date: '2026-10-31', accountId: 'acc_main', amount: pettyTotal(d.pettyCash, '2026-10'), voucherNo: 'x' });
     expect(d.entries).toHaveLength(1);
     expect(replenishmentOf(d.entries, '2026-10')).toMatchObject({ amount: 500, voucherNo: '115-0001' });
+  });
+
+  it('carries the petty cash balance from its opening balance and returns it to the fixed fund on replenishment', () => {
+    const make = (openingBalance: number) => {
+      const d = emptyData();
+      d.settings.pettyCashFund = 10000;
+      d.settings.accounts = [
+        { id: 'acc_main', name: '管理費帳戶', accountNo: '', kind: 'bank', fund: '管理費', openingBalance: 50000, openingDate: '2026-10-01' },
+        { id: 'acc_cash', name: '零用金', accountNo: '', kind: 'cash', fund: '管理費', openingBalance, openingDate: '2026-11-04' },
+      ];
+      d.entries = upsertReplenishment([], '2026-11', { date: '2026-12-09', accountId: 'acc_main', amount: 8814, voucherNo: '115-0001' });
+      d.entries = upsertReplenishment(d.entries, '2026-12', { date: '2027-01-05', accountId: 'acc_main', amount: 9361, voucherNo: '116-0001' });
+      return d;
+    };
+    const months: [string, string][] = [['2026-11-30', '2026-10-31'], ['2026-12-31', '2026-11-30'], ['2027-01-31', '2026-12-31']];
+    const cash = (d: ReturnType<typeof make>) => months.map(([end, from]) => {
+      const b = accountBalances(d, end, from)[1];
+      return [b.opening, b.inflow, b.outflow, b.closing];
+    });
+    // 啟用時只剩 1,186：第一次撥補補回定額，之後的花費在撥補時列為支出，期末都接到下個月期初
+    const d = make(1186);
+    expect(cash(d)).toEqual([[1186, 0, 0, 1186], [1186, 8814, 0, 10000], [10000, 9361, 9361, 10000]]);
+    // 帳戶明細和結存表一致
+    expect(['2026-11', '2026-12', '2027-01'].map((m) => {
+      const r = accountRegisters(d, m)[1];
+      return [r.opening, r.inflow, r.outflow, r.closing];
+    })).toEqual(cash(d));
+    expect(cash(make(10000))).toEqual([[10000, 0, 0, 10000], [10000, 8814, 8814, 10000], [10000, 9361, 9361, 10000]]);
+    // 手動輸入的支出（不是零用金頁產生）不算撥補
+    d.entries = d.entries.map(({ pettyMonth: _, ...e }) => e);
+    expect(cash(d)[1]).toEqual([1186, 0, 0, 1186]);
   });
 
   it('lists the replenishment on the next month report by default and can move it back to the same month', () => {

@@ -2,7 +2,7 @@ import { addMonths, monthEnd, monthOf, parsePeriods } from './dates';
 import { ParsedRow } from './parser';
 import { allocateAll, DateBasis, dateOfBasis, monthWriteOff, normUnit, MonthWriteOff, PaidLine, paidListForMonth, unpaidByMonth, UnpaidLine, advancesFromAllocations, AdvanceBalances, receiptBreakdown, ReceiptBreakdown } from './allocation';
 import { resolveDepositAccountId } from './defaults';
-import { AppData, LedgerEntry, Payment } from './types';
+import { Account, AppData, LedgerEntry, Payment } from './types';
 
 export function hashKey(s: string): string {
   let h1 = 0x811c9dc5;
@@ -230,10 +230,39 @@ function entryFlows(e: LedgerEntry, accountId: string): number {
   return 0;
 }
 
+/** 零用金頁撥補存入的現金帳戶：名稱是「零用金」的優先，沒有就用第一個現金帳戶。 */
+function pettyAccountId(accounts: Account[]): string | undefined {
+  const cash = accounts.filter((a) => a.kind === 'cash');
+  return (cash.find((a) => a.name.trim() === '零用金') ?? cash[0])?.id;
+}
+
+/**
+ * 零用金頁產生的撥補在零用金帳戶的進出（分錄 id → 存入、支出）：撥補列為存入，補回的花費同時列為支出，餘額維持定額。
+ * 帳戶期初餘額比零用金總額少的部分，是啟用時已經花掉、還沒撥補的，不再列為支出，撥補後餘額回到定額。
+ */
+function pettyFlows(data: AppData): { accountId?: string; flows: Map<string, { inflow: number; outflow: number }> } {
+  const { settings } = data;
+  const accountId = pettyAccountId(settings.accounts);
+  const acc = settings.accounts.find((a) => a.id === accountId);
+  const flows = new Map<string, { inflow: number; outflow: number }>();
+  if (!acc) return { flows };
+  let spent = Math.max(0, (settings.pettyCashFund ?? 0) - acc.openingBalance);
+  const list = data.entries
+    .filter((e) => e.type === 'expense' && e.pettyMonth && e.accountId !== acc.id && e.date >= (acc.openingDate || ''))
+    .sort((x, y) => x.date.localeCompare(y.date));
+  for (const e of list) {
+    const covered = Math.min(spent, e.amount);
+    spent -= covered;
+    flows.set(e.id, { inflow: e.amount, outflow: e.amount - covered });
+  }
+  return { accountId, flows };
+}
+
 /** 計算各帳戶在 (from, to] 期間的餘額變動；起始餘額取帳戶設定的期初數。 */
 export function accountBalances(data: AppData, upTo: string, from?: string): AccountBalance[] {
   const { settings } = data;
   const depositId = resolveDepositAccountId(settings);
+  const petty = pettyFlows(data);
   return settings.accounts.map((acc) => {
     const start = acc.openingDate || '0000-00-00';
     const flowFor = (lo: string, hi: string) => {
@@ -244,6 +273,11 @@ export function accountBalances(data: AppData, upTo: string, from?: string): Acc
         const f = entryFlows(e, acc.id);
         if (f > 0) inflow += f;
         else outflow -= f;
+        const pf = acc.id === petty.accountId ? petty.flows.get(e.id) : undefined;
+        if (pf) {
+          inflow += pf.inflow;
+          outflow += pf.outflow;
+        }
       }
       if (acc.id === depositId) {
         for (const p of active(data.payments)) {
@@ -381,6 +415,7 @@ export function accountRegisters(data: AppData, month: string): AccountRegister[
   const end = monthEnd(month);
   const prevEnd = monthEnd(addMonths(month, -1));
   const depositId = resolveDepositAccountId(settings);
+  const petty = pettyFlows(data);
   const openings = new Map(accountBalances(data, prevEnd).map((b) => [b.accountId, b.closing]));
   const name = (id: string) => settings.accounts.find((a) => a.id === id)?.name ?? '';
 
@@ -414,6 +449,9 @@ export function accountRegisters(data: AppData, month: string): AccountRegister[
       else if (e.type === 'expense' && e.accountId === acc.id) raw.push({ date: e.date, kind: 'expense', description: memo, ref: e.voucherNo, inflow: 0, outflow: e.amount });
       else if (e.type === 'transfer' && e.toAccountId === acc.id) raw.push({ date: e.date, kind: 'transferIn', description: `由「${name(e.accountId)}」轉入　${memo}`, ref: e.voucherNo, inflow: e.amount, outflow: 0 });
       else if (e.type === 'transfer' && e.accountId === acc.id) raw.push({ date: e.date, kind: 'transferOut', description: `轉出至「${name(e.toAccountId)}」　${memo}`, ref: e.voucherNo, inflow: 0, outflow: e.amount });
+      const pf = acc.id === petty.accountId ? petty.flows.get(e.id) : undefined;
+      if (pf) raw.push({ date: e.date, kind: 'transferIn', description: `由「${name(e.accountId)}」撥補　${memo}`, ref: e.voucherNo, inflow: pf.inflow, outflow: 0 });
+      if (pf?.outflow) raw.push({ date: e.date, kind: 'expense', description: `零用金花費（${e.pettyMonth}，明細見零用金頁）`, ref: e.voucherNo, inflow: 0, outflow: pf.outflow });
     }
     raw.sort((a, b) => a.date.localeCompare(b.date) || KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.ref.localeCompare(b.ref));
     const opening = openings.get(acc.id) ?? acc.openingBalance;

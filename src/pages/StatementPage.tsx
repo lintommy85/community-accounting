@@ -13,6 +13,7 @@ import { Money, MonthInput, Section, thisMonth } from '../components/ui';
 import { Icon } from '../components/icons';
 import { allocateAll, prepaidLedger, prepaidTotals } from '../lib/allocation';
 import { monthEnd } from '../lib/dates';
+import { fitToOnePage } from '../lib/fitPage';
 import { resolveDepositAccountId, withCommunity } from '../lib/defaults';
 import { monthReport } from '../lib/ledger';
 import { receivableRollForward } from '../lib/receivable';
@@ -45,6 +46,7 @@ export default function StatementPage() {
   const arrears = useMemo(() => (mode === 'month' && alloc ? arrearsLines(data, month, alloc, basis) : []), [data, alloc, mode, month, basis]);
   const unclassified = arrears.filter((l) => !l.label).length;
   const arrearsRef = useRef<HTMLElement>(null);
+  const reportRef = useRef<HTMLDivElement>(null);
   const toArrears = () => arrearsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
   // 月報只列本月（不列本年累計），和月結的收支明細表相同
@@ -79,12 +81,19 @@ export default function StatementPage() {
       return;
     }
     setPrintMode(m);
+    let restore = () => {};
     const reset = () => {
+      restore();
       setPrintMode('statement');
       window.removeEventListener('afterprint', reset);
     };
     window.addEventListener('afterprint', reset);
-    setTimeout(() => window.print(), 50);
+    setTimeout(() => {
+      // 月報固定縮成一頁 A4；其他報表維持原本大小
+      const sheet = reportRef.current?.querySelector<HTMLElement>('.fin-sheet');
+      if (m === 'report' && sheet) restore = fitToOnePage(sheet);
+      window.print();
+    }, 50);
   }
 
   const lineRows = (lines: StatementLine[]) =>
@@ -141,7 +150,7 @@ export default function StatementPage() {
       )}
 
       {r && (
-        <div className="print-only print-report">
+        <div className="print-only print-report" ref={reportRef}>
           <FinanceSheet data={data} month={month} report={r} prepaid={prepaidSum} receivable={receivable} />
         </div>
       )}
